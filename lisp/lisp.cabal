@@ -1,0 +1,43 @@
+cabal-version:      3.0
+name:               lisp
+
+version:            0.1.0.0
+
+-- synopsis:
+
+-- description:
+
+license:            MIT
+license-file:       LICENSE
+author:             Salomakhin Timur
+maintainer:         mp2720@proton.me
+category:           Game
+build-type:         Simple
+
+extra-doc-files:
+    README.md
+
+common extensions
+    default-language: GHC2021
+
+common ghc-options
+    ghc-options: -Wall -Widentities
+
+common rts-options
+    ghc-options: -rtsopts -threaded "-with-rtsopts=-N"
+
+executable lisp
+    import:           extensions
+    import:           ghc-options
+    import:           rts-options
+
+    main-is:          Main.hs
+    other-modules: Position Parse.Combinators Parse.PosParser Parse.SExpr
+
+    -- other-extensions:
+
+    build-depends:    base ^>=4.22.0.0
+
+    hs-source-dirs:   app
+
+    default-language: Haskell2010
