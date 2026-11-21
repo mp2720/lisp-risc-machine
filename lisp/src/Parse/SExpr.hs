@@ -5,7 +5,7 @@ import Data.Char(toLower, chr, ord)
 import Data.List(elemIndex)
 import Parse.PosParser(PosParser, runPosParser, getPos)
 import Parse.Combinators(satisfy, char, mapTerm, notFollowedBy, eof)
-import Position(P)
+import Diagnostics(P)
 
 data SExpr a
   = SSymbol a String

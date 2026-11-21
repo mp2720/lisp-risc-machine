@@ -3,10 +3,10 @@ module SExpr.ParseSpec (spec) where
 import Control.Monad (forM_)
 import Data.Char (ord)
 import Data.List (intercalate)
+import Diagnostics (P(Pos))
 import Parse.Combinators (char)
 import Parse.PosParser (getPos, runPosParser)
 import Parse.SExpr (SExpr(..), parseSexpr)
-import Position (P(Pos))
 import Test.Hspec (Spec, describe, it, shouldBe)
 
 spec :: Spec

@@ -33,7 +33,7 @@ library
         Parse.Combinators
         Parse.PosParser
         Parse.SExpr
-        Position
+        Diagnostics
     build-depends:    base ^>=4.22.0.0
 
 executable lisp

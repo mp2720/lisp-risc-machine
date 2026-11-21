@@ -6,7 +6,7 @@ module Parse.PosParser (
   getPos
 ) where
 
-import Position (P(Pos, line, column))
+import Diagnostics (P(Pos, line, column))
 import Parse.Combinators
 
 data PosParserState = PosParserState
