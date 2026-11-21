@@ -3,9 +3,8 @@ name:               lisp
 
 version:            0.1.0.0
 
--- synopsis:
-
--- description:
+synopsis:           Lisp S-expression parser
+description:        Parses Lisp S-expressions and records their source positions.
 
 license:            MIT
 license-file:       LICENSE
@@ -26,18 +25,36 @@ common ghc-options
 common rts-options
     ghc-options: -rtsopts -threaded "-with-rtsopts=-N"
 
+library
+    import:           extensions
+    import:           ghc-options
+    hs-source-dirs:   src
+    exposed-modules:
+        Parse.Combinators
+        Parse.PosParser
+        Parse.SExpr
+        Position
+    build-depends:    base ^>=4.22.0.0
+
 executable lisp
     import:           extensions
     import:           ghc-options
     import:           rts-options
-
-    main-is:          Main.hs
-    other-modules: Position Parse.Combinators Parse.PosParser Parse.SExpr
-
-    -- other-extensions:
-
-    build-depends:    base ^>=4.22.0.0
-
     hs-source-dirs:   app
+    main-is:          Main.hs
+    build-depends:
+        base ^>=4.22.0.0,
+        lisp
 
-    default-language: Haskell2010
+test-suite lisp-test
+    import:           extensions
+    import:           ghc-options
+    type:             exitcode-stdio-1.0
+    hs-source-dirs:   test
+    main-is:          Spec.hs
+    other-modules:    Parse.PosParserSpec
+    build-tool-depends: hspec-discover:hspec-discover >=2 && <3
+    build-depends:
+        base ^>=4.22.0.0,
+        hspec >=2 && <3,
+        lisp
