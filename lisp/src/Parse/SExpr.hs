@@ -12,6 +12,7 @@ data SExpr a
   | SInt    a Int
   | SString a String
   | SCons   a (SExpr a) (SExpr a)
+  deriving (Eq, Show)
 
 parseSexpr :: String -> Either P (SExpr P)
 parseSexpr s = runPosParser (ignored *> sexpr <* eof) s
