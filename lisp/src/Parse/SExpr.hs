@@ -7,20 +7,20 @@ import Parse.PosParser(runPosParser, getPos)
 import Parse.Combinators(satisfy, char, mapTerm, notFollowedBy, eof)
 import Diagnostics(P, Positioned(..))
 
-data SExpr
-  = SSymbol P String
-  | SInt    P Int
-  | SString P String
-  | SCons   P SExpr SExpr
-  deriving (Eq, Show)
+data SExpr t
+  = SSymbol t String
+  | SInt    t Int
+  | SString t String
+  | SCons   t (SExpr t) (SExpr t)
+  deriving (Eq, Show, Functor)
 
-instance Positioned SExpr where
+instance Positioned (SExpr P) where
   position (SSymbol p _) = p
   position (SInt p _)    = p
   position (SString p _) = p
   position (SCons p _ _) = p
 
-parseSexpr :: String -> Either P SExpr
+parseSexpr :: String -> Either P (SExpr P)
 parseSexpr s = runPosParser (ignored *> sexpr <* eof) s
   where
     lexeme p = p <* ignored

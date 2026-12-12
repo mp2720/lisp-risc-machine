@@ -3,7 +3,7 @@ module SExpr.ParseSpec (spec) where
 import Control.Monad (forM_)
 import Data.Char (ord)
 import Data.List (intercalate)
-import Diagnostics (P(Pos))
+import Diagnostics (P(Pos), Positioned(position))
 import Parse.Combinators (char)
 import Parse.PosParser (getPos, runPosParser)
 import Parse.SExpr (SExpr(..), parseSexpr)
@@ -11,6 +11,32 @@ import Test.Hspec (Spec, describe, it, shouldBe)
 
 spec :: Spec
 spec = do
+  describe "tags" $ do
+    it "can erase all positions from a parsed expression" $
+      (fmap (const ()) <$> parseSexpr "(f (42 . \"text\"))") `shouldBe` Right
+        (SCons () (SSymbol () "f")
+          (SCons () (SCons () (SInt () 42) (SString () "text")) (SSymbol () "nil")))
+
+    it "maps arbitrary tags recursively without changing values or structure" $ do
+      let expr :: SExpr String
+          expr = SCons "root" (SSymbol "name" "f")
+            (SCons "args" (SCons "pair" (SInt "number" 42) (SString "text" "value"))
+              (SSymbol "end" "nil"))
+          annotate tag = (tag, length tag)
+      fmap annotate expr `shouldBe`
+        SCons ("root", 4) (SSymbol ("name", 4) "f")
+          (SCons ("args", 4)
+            (SCons ("pair", 4) (SInt ("number", 6) 42) (SString ("text", 4) "value"))
+            (SSymbol ("end", 3) "nil"))
+
+    it "retains position lookup for each positioned constructor" $ do
+      let symbol = SSymbol (Pos 1 2) "f"
+          number = SInt (Pos 2 3) 42
+          string = SString (Pos 3 4) "text"
+          pair = SCons (Pos 4 5) symbol number
+      map position [symbol, number, string, pair] `shouldBe`
+        [Pos 1 2, Pos 2 3, Pos 3 4, Pos 4 5]
+
   describe "runPosParser" $
     it "reads a character and advances the cursor" $
       runPosParser ((,) <$> char 'x' <*> getPos) "x" `shouldBe` Right ('x', Pos 1 2)

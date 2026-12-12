@@ -8,7 +8,7 @@ import State(State, modifyState)
 data Function
 
 data Expr
-  = Quote  P SExpr
+  = Quote  P (SExpr P)
   | If     P Expr Expr Expr
   | App    P Expr [Expr]
   | Lambda P [String] Body
@@ -39,7 +39,7 @@ hasErr :: Ctx -> Bool
 hasErr (Ctx (_:_)) = True
 hasErr (Ctx [])     = False
 
-parseExpr :: SExpr -> State Ctx (Maybe Expr)
+parseExpr :: SExpr P -> State Ctx (Maybe Expr)
 parseExpr (SSymbol p sym)               = pure $ Just $ Symbol p sym
 parseExpr (SInt p i)                    = pure $ Just $ IntLit p i
 parseExpr (SString p _)                 = err p "string literals are not supported"
@@ -99,7 +99,7 @@ parseExpr (SCons p sRcv sArgs) = do
   args <- parseList parseExpr sArgs
   return $ App p <$> rcv <*> args
 
-parseDefExpr :: SExpr -> State Ctx (Maybe DefExpr)
+parseDefExpr :: SExpr P -> State Ctx (Maybe DefExpr)
 parseDefExpr (SCons p (SSymbol _ "define") tl) = case tl of
   (SCons _ (SSymbol _ name) (SCons _ sVal (SSymbol _ "nil"))) -> do
     val <- parseExpr sVal
@@ -114,11 +114,11 @@ parseDefExpr sExpr = do
   expr <- parseExpr sExpr
   return $ Expr (position sExpr) <$> expr
 
-parseSym :: SExpr -> State Ctx (Maybe String)
+parseSym :: SExpr P -> State Ctx (Maybe String)
 parseSym (SSymbol _ sym) = pure $ Just sym
 parseSym s = err (position s) "symbol expected"
 
-parseBody :: SExpr -> State Ctx (Maybe Body)
+parseBody :: SExpr P -> State Ctx (Maybe Body)
 parseBody (SCons _ sExpr (SSymbol _ "nil")) = do
   expr <- parseExpr sExpr
   return $ Body [] <$> expr
@@ -130,7 +130,7 @@ parseBody (SCons _ sDefExpr tl) = do
     append defExpr (Body des e) = Body (defExpr:des) e
 parseBody s = err (position s) "body expected"
 
-parseList :: (SExpr -> State Ctx (Maybe a)) -> SExpr -> State Ctx (Maybe [a])
+parseList :: (SExpr P -> State Ctx (Maybe a)) -> SExpr P -> State Ctx (Maybe [a])
 parseList _ (SSymbol _ "nil") = pure $ Just []
 parseList f (SCons _ sEl sEls)  = do
   el <- f sEl

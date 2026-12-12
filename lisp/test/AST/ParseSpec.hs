@@ -9,7 +9,7 @@ import Test.Hspec (Expectation, Spec, describe, it, shouldBe)
 
 -- Every test enters through text. Only the resulting AST and diagnostic
 -- positions are observed; no assertions depend on the intermediate S-expression.
-parseAST :: (SExpr -> State Ctx (Maybe a)) -> String -> Either P (Maybe a, [P])
+parseAST :: (SExpr P -> State Ctx (Maybe a)) -> String -> Either P (Maybe a, [P])
 parseAST parser input = do
   sexpr <- parseSexpr input
   let (ast, positions, _) = observeConversion (parser sexpr) (Ctx [])
@@ -27,10 +27,10 @@ observeConversion action initial =
 p :: Int -> P
 p = Pos 1
 
-accepts :: (Eq a, Show a) => (SExpr -> State Ctx (Maybe a)) -> String -> a -> Expectation
+accepts :: (Eq a, Show a) => (SExpr P -> State Ctx (Maybe a)) -> String -> a -> Expectation
 accepts parser input ast = parseAST parser input `shouldBe` Right (Just ast, [])
 
-rejects :: (Eq a, Show a) => (SExpr -> State Ctx (Maybe a)) -> [(String, [P])] -> Spec
+rejects :: (Eq a, Show a) => (SExpr P -> State Ctx (Maybe a)) -> [(String, [P])] -> Spec
 rejects parser cases = forM_ cases $ \(input, positions) ->
   it ("rejects " ++ show input) $
     parseAST parser input `shouldBe` Right (Nothing, positions)
