@@ -35,6 +35,7 @@ library
         Parse.SExpr
         Diagnostics
         AST
+        State
     build-depends:    base ^>=4.22.0.0
 
 executable lisp

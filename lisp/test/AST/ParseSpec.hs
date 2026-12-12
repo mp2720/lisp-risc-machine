@@ -4,15 +4,22 @@ import AST
 import Control.Monad (forM_)
 import Diagnostics (Diagn(..), P(Pos))
 import Parse.SExpr (SExpr(..), parseSexpr)
+import State (State, runState)
 import Test.Hspec (Expectation, Spec, describe, it, shouldBe)
 
 -- Every test enters through text. Only the resulting AST and diagnostic
 -- positions are observed; no assertions depend on the intermediate S-expression.
-parseAST :: (SExpr -> Conv (Maybe a)) -> String -> Either P (Maybe a, [P])
+parseAST :: (SExpr -> State Ctx (Maybe a)) -> String -> Either P (Maybe a, [P])
 parseAST parser input = do
   sexpr <- parseSexpr input
-  let Conv ast diagnostics = parser sexpr
-  pure (ast, map diagnosticPosition diagnostics)
+  let (ast, positions, _) = observeConversion (parser sexpr) (Ctx [])
+  pure (ast, positions)
+
+-- Observe the stored order directly: diagnostics are newest-first in Ctx.
+observeConversion :: State Ctx a -> Ctx -> (a, [P], Bool)
+observeConversion action initial =
+  let (value, ctx@(Ctx diagnostics)) = runState action initial
+  in (value, map diagnosticPosition diagnostics, hasErr ctx)
   where
     diagnosticPosition (DErr pos _) = pos
     diagnosticPosition (DWarn pos _) = pos
@@ -20,10 +27,10 @@ parseAST parser input = do
 p :: Int -> P
 p = Pos 1
 
-accepts :: (Eq a, Show a) => (SExpr -> Conv (Maybe a)) -> String -> a -> Expectation
+accepts :: (Eq a, Show a) => (SExpr -> State Ctx (Maybe a)) -> String -> a -> Expectation
 accepts parser input ast = parseAST parser input `shouldBe` Right (Just ast, [])
 
-rejects :: (Eq a, Show a) => (SExpr -> Conv (Maybe a)) -> [(String, [P])] -> Spec
+rejects :: (Eq a, Show a) => (SExpr -> State Ctx (Maybe a)) -> [(String, [P])] -> Spec
 rejects parser cases = forM_ cases $ \(input, positions) ->
   it ("rejects " ++ show input) $
     parseAST parser input `shouldBe` Right (Nothing, positions)
@@ -73,7 +80,7 @@ spec = do
       [("(if)", [p 1]), ("(if c 1)", [p 1]), ("(if c 1 2 3)", [p 1])
       , ("(if . c)", [p 1])
       , ("(if (if) 1 2)", [p 5]), ("(if c (if) 2)", [p 7]), ("(if c 1 (if))", [p 9])
-      , ("(if (if) (setq) (lambda))", [p 5, p 10, p 17])
+      , ("(if (if) (setq) (lambda))", [p 17, p 10, p 5])
       ]
 
   describe "lambda and bodies" $ do
@@ -154,25 +161,25 @@ spec = do
   describe "recovery" $ do
     it "keeps valid sequence elements on both sides of errors" $
       parseAST parseExpr "(begin 1 (if) 2 \"bad\" 3)" `shouldBe`
-        Right (Just (Begin (p 1) [IntLit (p 8) 1, IntLit (p 15) 2, IntLit (p 23) 3]), [p 10, p 17])
+        Right (Just (Begin (p 1) [IntLit (p 8) 1, IntLit (p 15) 2, IntLit (p 23) 3]), [p 17, p 10])
     it "keeps valid arguments after invalid ones" $
       parseAST parseExpr "(f (if) 2 (setq) 3)" `shouldBe`
-        Right (Just (App (p 1) (Symbol (p 2) "f") [IntLit (p 9) 2, IntLit (p 18) 3]), [p 4, p 11])
+        Right (Just (App (p 1) (Symbol (p 2) "f") [IntLit (p 9) 2, IntLit (p 18) 3]), [p 11, p 4])
     it "also recovers arguments of a computed receiver" $
       parseAST parseExpr "((f) (if) 2)" `shouldBe`
         Right (Just (App (p 1) (App (p 2) (Symbol (p 3) "f") []) [IntLit (p 11) 2]), [p 6])
     it "collects argument errors even when the receiver is invalid" $
-      parseAST parseExpr "((if) (setq) 2)" `shouldBe` Right (Nothing, [p 2, p 7])
+      parseAST parseExpr "((if) (setq) 2)" `shouldBe` Right (Nothing, [p 7, p 2])
     it "keeps valid lambda parameters" $
       parseAST parseExpr "(lambda (x 1 () \"bad\" y) y)" `shouldBe`
-        Right (Just (Lambda (p 1) ["x", "nil", "y"] (Body [] (Symbol (p 26) "y"))), [p 12, p 17])
+        Right (Just (Lambda (p 1) ["x", "nil", "y"] (Body [] (Symbol (p 26) "y"))), [p 17, p 12])
     it "keeps valid function parameters" $
       parseAST parseDefExpr "(define (f x 1 y) y)" `shouldBe`
         Right (Just (DefFun (p 1) "f" ["x", "y"] (Body [] (Symbol (p 19) "y"))), [p 14])
     it "skips malformed bindings and invalid binding values" $
       parseAST parseExpr "(let ((x 1) (bad) (y (if)) (z 3)) z)" `shouldBe`
         Right (Just (Let (p 1) [("x", IntLit (p 10) 1), ("z", IntLit (p 31) 3)]
-          (Body [] (Symbol (p 35) "z"))), [p 13, p 22])
+          (Body [] (Symbol (p 35) "z"))), [p 22, p 13])
     forM_ ["x", "(1 2)", "(x)", "(x 1 2)", "(x . 1)"] $ \binding ->
       it ("reports malformed binding " ++ show binding) $
         parseAST parseExpr ("(let (" ++ binding ++ ") 0)") `shouldBe`
@@ -182,10 +189,10 @@ spec = do
         Right (Nothing, [p 10])
     it "collects all binding errors when no valid binding remains" $
       parseAST parseExpr "(let ((x) (y)) 0)" `shouldBe`
-        Right (Nothing, [p 7, p 11])
+        Right (Nothing, [p 11, p 7])
     it "rejects the whole body while collecting errors from later forms" $
       parseAST parseExpr "(lambda () (define) 1 (if) (define x 2) x)" `shouldBe`
-        Right (Nothing, [p 12, p 23])
+        Right (Nothing, [p 23, p 12])
     it "rejects the body and reports all error positions across lines" $
       parseAST parseExpr (unlines
         [ "(lambda (x)"
@@ -195,15 +202,44 @@ spec = do
         , "  (define answer 42)"
         , "  (id answer))"
         ]) `shouldBe`
-          Right (Nothing, [Pos 3 3, Pos 4 11])
+          Right (Nothing, [Pos 4 11, Pos 3 3])
     it "collects errors from parameters and the required final expression" $
-      parseAST parseExpr "(lambda (1 2) (if))" `shouldBe` Right (Nothing, [p 10, p 12, p 15])
+      parseAST parseExpr "(lambda (1 2) (if))" `shouldBe` Right (Nothing, [p 15, p 12, p 10])
     it "collects errors from bindings and the body independently" $
-      parseAST parseExpr "(let ((bad)) (setq))" `shouldBe` Right (Nothing, [p 7, p 14])
+      parseAST parseExpr "(let ((bad)) (setq))" `shouldBe` Right (Nothing, [p 14, p 7])
     it "reports both a bad element and an improper list tail" $
-      parseAST parseExpr "(begin . ((if) . tail))" `shouldBe` Right (Nothing, [p 11, p 18])
+      parseAST parseExpr "(begin . ((if) . tail))" `shouldBe` Right (Nothing, [p 18, p 11])
     it "reports a missing final expression after a bad body element" $
-      parseAST parseBody "((if) . tail)" `shouldBe` Right (Nothing, [p 2, p 9])
+      parseAST parseBody "((if) . tail)" `shouldBe` Right (Nothing, [p 9, p 2])
+
+  describe "conversion context" $ do
+    it "leaves a successful conversion free of diagnostics" $ do
+      let result = do
+            sexpr <- parseSexpr "42"
+            pure $ observeConversion (parseExpr sexpr) (Ctx [])
+      result `shouldBe` Right (Just (IntLit (p 1) 42), [], False)
+    it "preserves incoming diagnostics on success" $ do
+      let result = do
+            sexpr <- parseSexpr "42"
+            pure $ observeConversion (parseExpr sexpr) (Ctx [DErr (p 99) "earlier"])
+      result `shouldBe` Right (Just (IntLit (p 1) 42), [p 99], True)
+    it "prepends new errors to the incoming context" $ do
+      let result = do
+            sexpr <- parseSexpr "(if (if) (setq) (lambda))"
+            pure $ observeConversion (parseExpr sexpr) (Ctx [DWarn (p 99) "earlier"])
+      result `shouldBe` Right (Nothing, [p 17, p 10, p 5, p 99], True)
+    it "flags a recovered AST as erroneous even when it has a value" $ do
+      let result = do
+            sexpr <- parseSexpr "(begin (if) 1)"
+            pure $ observeConversion (parseExpr sexpr) (Ctx [])
+      result `shouldBe`
+        Right (Just (Begin (p 1) [IntLit (p 13) 1]), [p 8], True)
+    it "threads diagnostics through successive conversions, including successes" $ do
+      let result = do
+            sexprs <- traverse parseSexpr ["(if)", "7", "  (setq)"]
+            pure $ observeConversion (traverse parseExpr sexprs) (Ctx [DErr (p 99) "earlier"])
+      result `shouldBe`
+        Right ([Nothing, Just (IntLit (p 1) 7), Nothing], [p 3, p 1, p 99], True)
 
   describe "malformed text" $
     forM_ [("", p 1), ("(begin 1", p 9), ("(f 0x)", p 6)

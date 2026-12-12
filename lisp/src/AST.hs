@@ -3,6 +3,7 @@ module AST where
 import Data.Maybe(maybeToList)
 import Diagnostics(P, Diagn(..), Positioned(position))
 import Parse.SExpr(SExpr(..))
+import State(State, modifyState)
 
 data Function
 
@@ -27,31 +28,18 @@ data DefExpr
   | DefVar P String Expr
   deriving (Eq, Show)
 
-data Conv t = Conv t [Diagn]
+data Ctx = Ctx [Diagn]
 
-instance Functor Conv where
-  fmap m (Conv e ds) = Conv (m e) ds
-
-instance Applicative Conv where
-  pure a = Conv a []
-  (Conv a da) <*> (Conv b db) = Conv (a b) (da ++ db)
-
-instance Monad Conv where
-  (Conv a da) >>= f = let (Conv b db) = f a in Conv b (da ++ db)
-
-tell :: Diagn -> Conv ()
-tell d = Conv () [d]
-
-err :: P -> String -> Conv (Maybe t)
+err :: P -> String -> State Ctx (Maybe t)
 err p msg = do
-  tell $ DErr p msg
+  modifyState $ \(Ctx ds) -> Ctx (DErr p msg : ds)
   return Nothing
 
-hasErr :: Conv t -> Bool
-hasErr (Conv _ (_:_)) = True
-hasErr (Conv _ [])     = False
+hasErr :: Ctx -> Bool
+hasErr (Ctx (_:_)) = True
+hasErr (Ctx [])     = False
 
-parseExpr :: SExpr -> Conv (Maybe Expr)
+parseExpr :: SExpr -> State Ctx (Maybe Expr)
 parseExpr (SSymbol p sym)               = pure $ Just $ Symbol p sym
 parseExpr (SInt p i)                    = pure $ Just $ IntLit p i
 parseExpr (SString p _)                 = err p "string literals are not supported"
@@ -111,7 +99,7 @@ parseExpr (SCons p sRcv sArgs) = do
   args <- parseList parseExpr sArgs
   return $ App p <$> rcv <*> args
 
-parseDefExpr :: SExpr -> Conv (Maybe DefExpr)
+parseDefExpr :: SExpr -> State Ctx (Maybe DefExpr)
 parseDefExpr (SCons p (SSymbol _ "define") tl) = case tl of
   (SCons _ (SSymbol _ name) (SCons _ sVal (SSymbol _ "nil"))) -> do
     val <- parseExpr sVal
@@ -126,11 +114,11 @@ parseDefExpr sExpr = do
   expr <- parseExpr sExpr
   return $ Expr (position sExpr) <$> expr
 
-parseSym :: SExpr -> Conv (Maybe String)
+parseSym :: SExpr -> State Ctx (Maybe String)
 parseSym (SSymbol _ sym) = pure $ Just sym
 parseSym s = err (position s) "symbol expected"
 
-parseBody :: SExpr -> Conv (Maybe Body)
+parseBody :: SExpr -> State Ctx (Maybe Body)
 parseBody (SCons _ sExpr (SSymbol _ "nil")) = do
   expr <- parseExpr sExpr
   return $ Body [] <$> expr
@@ -142,7 +130,7 @@ parseBody (SCons _ sDefExpr tl) = do
     append defExpr (Body des e) = Body (defExpr:des) e
 parseBody s = err (position s) "body expected"
 
-parseList :: (SExpr -> Conv (Maybe a)) -> SExpr -> Conv (Maybe [a])
+parseList :: (SExpr -> State Ctx (Maybe a)) -> SExpr -> State Ctx (Maybe [a])
 parseList _ (SSymbol _ "nil") = pure $ Just []
 parseList f (SCons _ sEl sEls)  = do
   el <- f sEl
