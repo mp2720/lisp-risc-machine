@@ -34,6 +34,7 @@ library
         Parse.PosParser
         Parse.SExpr
         Diagnostics
+        AST
     build-depends:    base ^>=4.22.0.0
 
 executable lisp
@@ -52,7 +53,10 @@ test-suite lisp-test
     type:             exitcode-stdio-1.0
     hs-source-dirs:   test
     main-is:          Spec.hs
-    other-modules:    SExpr.ParseSpec
+    other-modules:
+        AST.ParseSpec
+        Parse.CombinatorsSpec
+        SExpr.ParseSpec
     build-tool-depends: hspec-discover:hspec-discover >=2 && <3
     build-depends:
         base ^>=4.22.0.0,
