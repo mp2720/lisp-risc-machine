@@ -17,6 +17,25 @@ data Expr
   | Setq   P String Expr
   | Symbol P String
   | IntLit P Int
+  | Add    P Expr Expr
+  | Sub    P Expr Expr
+  | Mul    P Expr Expr
+  | Div    P Expr Expr
+  | Rem    P Expr Expr
+  | And    P Expr Expr
+  | Or     P Expr Expr
+  | Not    P Expr
+  | BitAnd P Expr Expr
+  | BitOr  P Expr Expr
+  | BitNot P Expr
+  | Shl    P Expr Expr
+  | Shr    P Expr Expr
+  | Eq     P Expr Expr
+  | Neq    P Expr Expr
+  | Lt     P Expr Expr
+  | Le     P Expr Expr
+  | Gt     P Expr Expr
+  | Ge     P Expr Expr
   deriving (Eq, Show)
 
 data Body = Body [DefExpr] Expr
@@ -91,9 +110,42 @@ parseExpr (SCons p (SSymbol symP sym) sArgs) = case (sym, sArgs) of
   ("define", _) ->
     err p "definition is not allowed where an expression is required"
 
+  ("+", _)   -> binary Add
+  ("-", _)   -> binary Sub
+  ("*", _)   -> binary Mul
+  ("/", _)   -> binary Div
+  ("%", _)   -> binary Rem
+  ("and", _) -> binary And
+  ("or", _)  -> binary Or
+  ("not", _) -> unary Not
+  ("&", _)   -> binary BitAnd
+  ("|", _)   -> binary BitOr
+  ("~", _)   -> unary BitNot
+  ("<<", _)  -> binary Shl
+  (">>", _)  -> binary Shr
+  ("==", _)  -> binary Eq
+  ("!=", _)  -> binary Neq
+  ("<", _)   -> binary Lt
+  ("<=", _)  -> binary Le
+  (">", _)   -> binary Gt
+  (">=", _)  -> binary Ge
+
   (_, _) -> do
     args <- parseList parseExpr sArgs
     return $ App p (Symbol symP sym) <$> args
+  where
+    unary ctor = case sArgs of
+      SCons _ sArg (SSymbol _ "nil") -> do
+        arg <- parseExpr sArg
+        return $ ctor p <$> arg
+      _ -> err p $ sym ++ " syntax: (" ++ sym ++ " ARG:expr)"
+
+    binary ctor = case sArgs of
+      SCons _ sLeft (SCons _ sRight (SSymbol _ "nil")) -> do
+        left <- parseExpr sLeft
+        right <- parseExpr sRight
+        return $ ctor p <$> left <*> right
+      _ -> err p $ sym ++ " syntax: (" ++ sym ++ " LEFT:expr RIGHT:expr)"
 parseExpr (SCons p sRcv sArgs) = do
   rcv <- parseExpr sRcv
   args <- parseList parseExpr sArgs

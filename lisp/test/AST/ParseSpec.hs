@@ -61,6 +61,67 @@ spec = do
 
     rejects parseExpr [("\"text\"", [p 1]), ("(f . tail)", [p 6]), ("(1 . tail)", [p 6])]
 
+  describe "fixed-arity operators" $ do
+    let unaryOps = [("not", Not), ("~", BitNot)]
+        binaryOps =
+          [("+", Add), ("-", Sub), ("*", Mul), ("/", Div), ("%", Rem)
+          , ("and", And), ("or", Or), ("&", BitAnd), ("|", BitOr)
+          , ("<<", Shl), (">>", Shr), ("==", Eq), ("!=", Neq)
+          , ("<", Lt), ("<=", Le), (">", Gt), (">=", Ge)
+          ]
+    forM_ unaryOps $ \(sym, ctor) -> describe sym $ do
+      let n = length sym
+      it "parses exactly one operand with its position" $
+        accepts parseExpr ("(" ++ sym ++ " x)") (ctor (p 1) (Symbol (p (n + 3)) "x"))
+      rejects parseExpr
+        [("(" ++ sym ++ args ++ ")", [p 1])
+        | args <- ["", " x y", " x y z", " . tail", " . (x . tail)"]]
+      rejects parseExpr
+        [("(" ++ sym ++ " (if))", [p (n + 3)])
+        , ("(" ++ sym ++ " \"bad\")", [p (n + 3)])]
+
+    forM_ binaryOps $ \(sym, ctor) -> describe sym $ do
+      let n = length sym
+      it "parses exactly two operands in order with their positions" $
+        accepts parseExpr ("(" ++ sym ++ " 7 x)")
+          (ctor (p 1) (IntLit (p (n + 3)) 7) (Symbol (p (n + 5)) "x"))
+      rejects parseExpr
+        [("(" ++ sym ++ args ++ ")", [p 1])
+        | args <- ["", " x", " x y z", " . tail", " . (x . tail)", " . (x . (y . tail))"]]
+      rejects parseExpr
+        [("(" ++ sym ++ " (if) x)", [p (n + 3)])
+        , ("(" ++ sym ++ " x (if))", [p (n + 5)])
+        , ("(" ++ sym ++ " (if) (setq))", [p (n + 8), p (n + 3)])
+        , ("(" ++ sym ++ " \"bad\" x)", [p (n + 3)])]
+
+    forM_ (map fst unaryOps ++ map fst binaryOps) $ \sym -> do
+      it ("leaves the bare symbol " ++ sym ++ " unchanged") $
+        accepts parseExpr sym (Symbol (p 1) sym)
+      it ("leaves " ++ sym ++ " as an ordinary argument") $
+        accepts parseExpr ("(f " ++ sym ++ ")")
+          (App (p 1) (Symbol (p 2) "f") [Symbol (p 4) sym])
+
+    it "preserves nested logical and comparison forms" $
+      accepts parseExpr "(and (< x 3) (not y))"
+        (And (p 1) (Lt (p 6) (Symbol (p 9) "x") (IntLit (p 11) 3))
+          (Not (p 14) (Symbol (p 19) "y")))
+    it "retains the conditional operand of short-circuit forms" $
+      accepts parseExpr "(or 1 (setq x 2))"
+        (Or (p 1) (IntLit (p 5) 1) (Setq (p 7) "x" (IntLit (p 15) 2)))
+    it "preserves nested arithmetic and shift positions across lines" $
+      accepts parseExpr "(<< ; value\n  (+ 1 2)\n  3)"
+        (Shl (p 1) (Add (Pos 2 3) (IntLit (Pos 2 6) 1) (IntLit (Pos 2 8) 2))
+          (IntLit (Pos 3 3) 3))
+    it "keeps computed receivers as ordinary applications without arity checks" $
+      accepts parseExpr "((begin +) 1 2 3)"
+        (App (p 1) (Begin (p 2) [Symbol (p 9) "+"])
+          [IntLit (p 12) 1, IntLit (p 14) 2, IntLit (p 16) 3])
+    it "leaves similar symbol names as ordinary applications" $
+      accepts parseExpr "(+extra 1)" (App (p 1) (Symbol (p 2) "+extra") [IntLit (p 9) 1])
+    it "does not check operator arity inside quoted data" $
+      accepts parseExpr "(quote (+))"
+        (Quote (p 1) (SCons (p 8) (SSymbol (p 9) "+") (SSymbol (p 10) "nil")))
+
   describe "quote" $ do
     forM_ [("(quote x)", SSymbol (p 8) "x")
           , ("(quote 7)", SInt (p 8) 7)
