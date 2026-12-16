@@ -12,7 +12,7 @@ data Expr
   | If     P Expr Expr Expr
   | App    P Expr [Expr]
   | Lambda P [String] Body
-  | Begin  P [Expr]
+  | Begin  P Body
   | Let    P [(String, Expr)] Body
   | Setq   P String Expr
   | Symbol P String
@@ -82,9 +82,9 @@ parseExpr (SCons p (SSymbol symP sym) sArgs) = case (sym, sArgs) of
   ("lambda", _) ->
     err p "lambda syntax: (lambda (ARG1:sym ... ARGN:sym) BODY:body), N >= 0"
 
-  ("begin", sExprs) -> do
-    exprs <- parseList parseExpr sExprs
-    return $ Begin p <$> exprs
+  ("begin", sBody) -> do
+    body <- parseBody sBody
+    return $ Begin p <$> body
 
   ("let", (SCons _ sAssigns@(SCons _ _ _) sBody)) -> do
     assigns <- parseList parseAssign sAssigns

@@ -114,7 +114,7 @@ spec = do
           (IntLit (Pos 3 3) 3))
     it "keeps computed receivers as ordinary applications without arity checks" $
       accepts parseExpr "((begin +) 1 2 3)"
-        (App (p 1) (Begin (p 2) [Symbol (p 9) "+"])
+        (App (p 1) (Begin (p 2) (Body [] (Symbol (p 9) "+")))
           [IntLit (p 12) 1, IntLit (p 14) 2, IntLit (p 16) 3])
     it "leaves similar symbol names as ordinary applications" $
       accepts parseExpr "(+extra 1)" (App (p 1) (Symbol (p 2) "+extra") [IntLit (p 9) 1])
@@ -165,11 +165,35 @@ spec = do
     rejects parseBody [("()", [p 1]), ("x", [p 1]), ("(x . tail)", [p 6])]
 
   describe "begin" $ do
-    it "allows an empty sequence" $ accepts parseExpr "(begin)" (Begin (p 1) [])
-    it "preserves nested sequences" $
+    it "allows a single final expression" $
+      accepts parseExpr "(begin 1)" (Begin (p 1) (Body [] (IntLit (p 8) 1)))
+    it "preserves nested bodies and preceding expressions in order" $
       accepts parseExpr "(begin 1 (begin 2) 3)"
-        (Begin (p 1) [IntLit (p 8) 1, Begin (p 10) [IntLit (p 17) 2], IntLit (p 20) 3])
-    rejects parseExpr [("(begin . tail)", [p 10])]
+        (Begin (p 1)
+          (Body [Expr (p 8) (IntLit (p 8) 1)
+                , Expr (p 10) (Begin (p 10) (Body [] (IntLit (p 17) 2)))]
+            (IntLit (p 20) 3)))
+    it "preserves definitions, preceding expressions and the final expression" $
+      accepts parseExpr (unlines
+        [ "(begin"
+        , "  (define x 1)"
+        , "  (define (id y) y)"
+        , "  (setq x 2)"
+        , "  (id x))"
+        ])
+        (Begin (p 1)
+          (Body [DefVar (Pos 2 3) "x" (IntLit (Pos 2 13) 1)
+                , DefFun (Pos 3 3) "id" ["y"] (Body [] (Symbol (Pos 3 18) "y"))
+                , Expr (Pos 4 3) (Setq (Pos 4 3) "x" (IntLit (Pos 4 11) 2))]
+            (App (Pos 5 3) (Symbol (Pos 5 4) "id") [Symbol (Pos 5 7) "x"])))
+    rejects parseExpr
+      [("(begin)", [p 7]), ("(begin . tail)", [p 10])
+      , ("(begin . (1 . tail))", [p 15])
+      , ("(begin (define x 1))", [p 8]), ("(begin 1 (define x 2))", [p 10])
+      , ("(begin (if))", [p 8]), ("(begin 1 (if))", [p 10])
+      , ("(begin (begin))", [p 14])
+      , ("(begin (define) (setq))", [p 17, p 8])
+      ]
 
   describe "let" $ do
     it "allows one binding" $
@@ -220,9 +244,9 @@ spec = do
       ]
 
   describe "recovery" $ do
-    it "keeps valid sequence elements on both sides of errors" $
+    it "rejects a begin body while collecting errors from later expressions" $
       parseAST parseExpr "(begin 1 (if) 2 \"bad\" 3)" `shouldBe`
-        Right (Just (Begin (p 1) [IntLit (p 8) 1, IntLit (p 15) 2, IntLit (p 23) 3]), [p 17, p 10])
+        Right (Nothing, [p 17, p 10])
     it "keeps valid arguments after invalid ones" $
       parseAST parseExpr "(f (if) 2 (setq) 3)" `shouldBe`
         Right (Just (App (p 1) (Symbol (p 2) "f") [IntLit (p 9) 2, IntLit (p 18) 3]), [p 11, p 4])
@@ -289,12 +313,17 @@ spec = do
             sexpr <- parseSexpr "(if (if) (setq) (lambda))"
             pure $ observeConversion (parseExpr sexpr) (Ctx [DWarn (p 99) "earlier"])
       result `shouldBe` Right (Nothing, [p 17, p 10, p 5, p 99], True)
-    it "flags a recovered AST as erroneous even when it has a value" $ do
+    it "flags a failed begin body as erroneous" $ do
       let result = do
             sexpr <- parseSexpr "(begin (if) 1)"
             pure $ observeConversion (parseExpr sexpr) (Ctx [])
+      result `shouldBe` Right (Nothing, [p 8], True)
+    it "flags a recovered AST as erroneous even when it has a value" $ do
+      let result = do
+            sexpr <- parseSexpr "(f (if) 1)"
+            pure $ observeConversion (parseExpr sexpr) (Ctx [])
       result `shouldBe`
-        Right (Just (Begin (p 1) [IntLit (p 13) 1]), [p 8], True)
+        Right (Just (App (p 1) (Symbol (p 2) "f") [IntLit (p 9) 1]), [p 4], True)
     it "threads diagnostics through successive conversions, including successes" $ do
       let result = do
             sexprs <- traverse parseSexpr ["(if)", "7", "  (setq)"]
