@@ -59,7 +59,26 @@ spec = do
     it "leaves receiver type checking to later passes" $
       accepts parseExpr "(1 2)" (App (p 1) (IntLit (p 2) 1) [IntLit (p 4) 2])
 
-    rejects parseExpr [("\"text\"", [p 1]), ("(f . tail)", [p 6]), ("(1 . tail)", [p 6])]
+    rejects parseExpr [("(f . tail)", [p 6]), ("(1 . tail)", [p 6])]
+
+  describe "string literals" $ do
+    forM_ [("\"\"", ""), ("\"text\"", "text")
+          , ("\" a ; (b) \"", " a ; (b) "), ("\"λ привет\"", "λ привет")
+          , ("\"a\\n\\r\\t\\'\\\"\\\\\\41\\00z\"", "a\n\r\t'\"\\A\0z")
+          ] $ \(input, value) -> it ("reads " ++ show input) $
+            accepts parseExpr input (StrLit (p 1) value)
+    it "preserves the opening quote position after comments, CRLF and tabs" $
+      accepts parseExpr "; header\r\n\t\"a\\n\"" (StrLit (Pos 2 9) "a\n")
+    it "preserves string arguments and their positions" $
+      accepts parseExpr "(f \"x\" \"\")"
+        (App (p 1) (Symbol (p 2) "f") [StrLit (p 4) "x", StrLit (p 8) ""])
+    it "leaves string receiver type checking to later passes" $
+      accepts parseExpr "(\"f\" 1)" (App (p 1) (StrLit (p 2) "f") [IntLit (p 6) 1])
+    it "allows strings as definition values" $
+      accepts parseDefExpr "(define x \"value\")" (DefVar (p 1) "x" (StrLit (p 11) "value"))
+    it "allows strings as preceding and final body expressions" $
+      accepts parseExpr "(begin \"a\" \"b\")"
+        (Begin (p 1) (Body [Expr (p 8) (StrLit (p 8) "a")] (StrLit (p 12) "b")))
 
   describe "fixed-arity operators" $ do
     let unaryOps = [("not", Not), ("~", BitNot)]
@@ -73,18 +92,23 @@ spec = do
       let n = length sym
       it "parses exactly one operand with its position" $
         accepts parseExpr ("(" ++ sym ++ " x)") (ctor (p 1) (Symbol (p (n + 3)) "x"))
+      it "leaves string operand type checking to later passes" $
+        accepts parseExpr ("(" ++ sym ++ " \"text\")") (ctor (p 1) (StrLit (p (n + 3)) "text"))
       rejects parseExpr
         [("(" ++ sym ++ args ++ ")", [p 1])
         | args <- ["", " x y", " x y z", " . tail", " . (x . tail)"]]
       rejects parseExpr
         [("(" ++ sym ++ " (if))", [p (n + 3)])
-        , ("(" ++ sym ++ " \"bad\")", [p (n + 3)])]
+        , ("(" ++ sym ++ " (setq))", [p (n + 3)])]
 
     forM_ binaryOps $ \(sym, ctor) -> describe sym $ do
       let n = length sym
       it "parses exactly two operands in order with their positions" $
         accepts parseExpr ("(" ++ sym ++ " 7 x)")
           (ctor (p 1) (IntLit (p (n + 3)) 7) (Symbol (p (n + 5)) "x"))
+      it "leaves string operand type checking to later passes" $
+        accepts parseExpr ("(" ++ sym ++ " \"a\" \"b\")")
+          (ctor (p 1) (StrLit (p (n + 3)) "a") (StrLit (p (n + 7)) "b"))
       rejects parseExpr
         [("(" ++ sym ++ args ++ ")", [p 1])
         | args <- ["", " x", " x y z", " . tail", " . (x . tail)", " . (x . (y . tail))"]]
@@ -92,7 +116,7 @@ spec = do
         [("(" ++ sym ++ " (if) x)", [p (n + 3)])
         , ("(" ++ sym ++ " x (if))", [p (n + 5)])
         , ("(" ++ sym ++ " (if) (setq))", [p (n + 8), p (n + 3)])
-        , ("(" ++ sym ++ " \"bad\" x)", [p (n + 3)])]
+        , ("(" ++ sym ++ " (setq) x)", [p (n + 3)])]
 
     forM_ (map fst unaryOps ++ map fst binaryOps) $ \sym -> do
       it ("leaves the bare symbol " ++ sym ++ " unchanged") $
@@ -245,11 +269,14 @@ spec = do
 
   describe "recovery" $ do
     it "rejects a begin body while collecting errors from later expressions" $
-      parseAST parseExpr "(begin 1 (if) 2 \"bad\" 3)" `shouldBe`
+      parseAST parseExpr "(begin 1 (if) 2 (setq) 3)" `shouldBe`
         Right (Nothing, [p 17, p 10])
     it "keeps valid arguments after invalid ones" $
       parseAST parseExpr "(f (if) 2 (setq) 3)" `shouldBe`
         Right (Just (App (p 1) (Symbol (p 2) "f") [IntLit (p 9) 2, IntLit (p 18) 3]), [p 11, p 4])
+    it "keeps valid string arguments after invalid expressions" $
+      parseAST parseExpr "(f (if) \"x\" (setq) \"\")" `shouldBe`
+        Right (Just (App (p 1) (Symbol (p 2) "f") [StrLit (p 9) "x", StrLit (p 20) ""]), [p 13, p 4])
     it "also recovers arguments of a computed receiver" $
       parseAST parseExpr "((f) (if) 2)" `shouldBe`
         Right (Just (App (p 1) (App (p 2) (Symbol (p 3) "f") []) [IntLit (p 11) 2]), [p 6])

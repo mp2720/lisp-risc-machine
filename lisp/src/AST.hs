@@ -17,6 +17,7 @@ data Expr
   | Setq   P String Expr
   | Symbol P String
   | IntLit P Int
+  | StrLit P String
   | Add    P Expr Expr
   | Sub    P Expr Expr
   | Mul    P Expr Expr
@@ -61,7 +62,7 @@ hasErr (Ctx [])     = False
 parseExpr :: SExpr P -> State Ctx (Maybe Expr)
 parseExpr (SSymbol p sym)               = pure $ Just $ Symbol p sym
 parseExpr (SInt p i)                    = pure $ Just $ IntLit p i
-parseExpr (SString p _)                 = err p "string literals are not supported"
+parseExpr (SString p s)                 = pure $ Just $ StrLit p s
 parseExpr (SCons p (SSymbol symP sym) sArgs) = case (sym, sArgs) of
   ("quote", SCons _ q (SSymbol _ "nil")) -> pure $ Just $ Quote p q
   ("quote", _) ->
