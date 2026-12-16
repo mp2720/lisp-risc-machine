@@ -18,6 +18,7 @@ data Expr
   | Symbol P String
   | IntLit P Int
   | StrLit P String
+  | Neg    P Expr
   | Add    P Expr Expr
   | Sub    P Expr Expr
   | Mul    P Expr Expr
@@ -112,7 +113,10 @@ parseExpr (SCons p (SSymbol symP sym) sArgs) = case (sym, sArgs) of
     err p "definition is not allowed where an expression is required"
 
   ("+", _)   -> binary Add
-  ("-", _)   -> binary Sub
+  ("-", _) -> case sArgs of
+    SCons _ _ (SSymbol _ "nil") -> unary Neg
+    SCons _ _ (SCons _ _ (SSymbol _ "nil")) -> binary Sub
+    _ -> err p "- syntax: (- ARG:expr) or (- LEFT:expr RIGHT:expr)"
   ("*", _)   -> binary Mul
   ("/", _)   -> binary Div
   ("%", _)   -> binary Rem

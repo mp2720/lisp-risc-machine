@@ -111,7 +111,8 @@ spec = do
           (ctor (p 1) (StrLit (p (n + 3)) "a") (StrLit (p (n + 7)) "b"))
       rejects parseExpr
         [("(" ++ sym ++ args ++ ")", [p 1])
-        | args <- ["", " x", " x y z", " . tail", " . (x . tail)", " . (x . (y . tail))"]]
+        | args <- ["", " x", " x y z", " . tail", " . (x . tail)", " . (x . (y . tail))"]
+        , (sym, args) /= ("-", " x")]
       rejects parseExpr
         [("(" ++ sym ++ " (if) x)", [p (n + 3)])
         , ("(" ++ sym ++ " x (if))", [p (n + 5)])
@@ -145,6 +146,29 @@ spec = do
     it "does not check operator arity inside quoted data" $
       accepts parseExpr "(quote (+))"
         (Quote (p 1) (SCons (p 8) (SSymbol (p 9) "+") (SSymbol (p 10) "nil")))
+
+  describe "unary negation" $ do
+    forM_ [("(- 7)", IntLit (p 4) 7), ("(- x)", Symbol (p 4) "x")
+          , ("(- \"text\")", StrLit (p 4) "text")
+          ] $ \(input, operand) -> it ("parses " ++ show input) $
+            accepts parseExpr input (Neg (p 1) operand)
+    it "preserves nested negation and subtraction with operand positions" $
+      accepts parseExpr "(- (- 7) (- x 2))"
+        (Sub (p 1) (Neg (p 4) (IntLit (p 7) 7))
+          (Sub (p 10) (Symbol (p 13) "x") (IntLit (p 15) 2)))
+    it "allows subtraction as the negated operand" $
+      accepts parseExpr "(- (- x y))"
+        (Neg (p 1) (Sub (p 4) (Symbol (p 7) "x") (Symbol (p 9) "y")))
+    it "keeps computed receivers as ordinary applications" $
+      accepts parseExpr "((begin -) x)"
+        (App (p 1) (Begin (p 2) (Body [] (Symbol (p 9) "-"))) [Symbol (p 12) "x"])
+    it "preserves the existing tokenisation of signed-looking symbols" $
+      accepts parseExpr "-7" (Symbol (p 1) "-7")
+    it "preserves quoted negation as data" $
+      accepts parseExpr "(quote (- 1))"
+        (Quote (p 1) (SCons (p 8) (SSymbol (p 9) "-")
+          (SCons (p 11) (SInt (p 11) 1) (SSymbol (p 12) "nil"))))
+    rejects parseExpr [("(- (if))", [p 4]), ("(- (setq))", [p 4])]
 
   describe "quote" $ do
     forM_ [("(quote x)", SSymbol (p 8) "x")
