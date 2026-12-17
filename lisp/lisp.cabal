@@ -3,8 +3,8 @@ name:               lisp
 
 version:            0.1.0.0
 
-synopsis:           Lisp S-expression parser
-description:        Parses Lisp S-expressions and records their source positions.
+synopsis:           Lisp compiler
+description:        Compiles a dialect of lisp with static function definitions and lexical scoping using SSA IR.
 
 license:            MIT
 license-file:       LICENSE
@@ -15,6 +15,10 @@ build-type:         Simple
 
 extra-doc-files:
     README.md
+    examples/README.md
+
+extra-source-files:
+    examples/*.lisp
 
 common extensions
     default-language: GHC2021
@@ -36,7 +40,14 @@ library
         Diagnostics
         AST
         State
-    build-depends:    base ^>=4.22.0.0
+        SSA
+    other-modules:
+        Lens
+        DefsMap
+    build-depends:
+        base ^>=4.22.0.0,
+        basic-lens ^>=0.0.2,
+        containers ^>=0.8
 
 executable lisp
     import:           extensions
@@ -62,4 +73,5 @@ test-suite lisp-test
     build-depends:
         base ^>=4.22.0.0,
         hspec >=2 && <3,
+        containers ^>=0.8,
         lisp
