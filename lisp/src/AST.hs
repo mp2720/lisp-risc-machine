@@ -1,11 +1,9 @@
 module AST where
 
 import Data.Maybe(maybeToList)
-import Diagnostics(P, Diagn(..), Positioned(position))
-import Parse.SExpr(SExpr(..))
-import State(State, modifyState)
-
-data Function
+import Diagnostics(P(Pos), Diagn(..), Positioned(position))
+import Parse.SExpr(SExpr(..), parseSexprs)
+import State(State, modifyState, runState)
 
 data Expr
   = Quote  P (SExpr P)
@@ -24,20 +22,24 @@ data Expr
   | Mul    P Expr Expr
   | Div    P Expr Expr
   | Rem    P Expr Expr
-  | And    P Expr Expr
-  | Or     P Expr Expr
-  | Not    P Expr
   | BitAnd P Expr Expr
   | BitOr  P Expr Expr
   | BitNot P Expr
   | Shl    P Expr Expr
   | Shr    P Expr Expr
-  | Eq     P Expr Expr
-  | Neq    P Expr Expr
-  | Lt     P Expr Expr
-  | Le     P Expr Expr
-  | Gt     P Expr Expr
-  | Ge     P Expr Expr
+  | Cond   P Cond
+  deriving (Eq, Show)
+
+data Cond
+  = And Expr Expr
+  | Or  Expr Expr
+  | Not Expr
+  | Eq  Expr Expr
+  | Neq Expr Expr
+  | Lt  Expr Expr
+  | Le  Expr Expr
+  | Gt  Expr Expr
+  | Ge  Expr Expr
   deriving (Eq, Show)
 
 data Body = Body [DefExpr] Expr
@@ -59,6 +61,28 @@ err p msg = do
 hasErr :: Ctx -> Bool
 hasErr (Ctx (_:_)) = True
 hasErr (Ctx [])     = False
+
+parse :: String -> (Maybe Body, [Diagn])
+parse source = case parseSexprs source of
+  Left p -> (Nothing, [DErr p "invalid S-expression"])
+  Right sexprs ->
+    let (body, Ctx diagns) = runState (parseProgram sexprs) (Ctx [])
+    in (if any isError diagns then Nothing else body, reverse diagns)
+  where
+    isError (DErr _ _) = True
+    isError (DWarn _ _) = False
+
+parseProgram :: [SExpr P] -> State Ctx (Maybe Body)
+parseProgram [] = err (Pos 1 1) "program requires a final expression"
+parseProgram [sExpr] = do
+  expr <- parseExpr sExpr
+  return $ Body [] <$> expr
+parseProgram (sDefExpr:rest) = do
+  defExpr <- parseDefExpr sDefExpr
+  body <- parseProgram rest
+  return $ append <$> defExpr <*> body
+  where
+    append defExpr (Body des e) = Body (defExpr:des) e
 
 parseExpr :: SExpr P -> State Ctx (Maybe Expr)
 parseExpr (SSymbol p sym)               = pure $ Just $ Symbol p sym
@@ -120,25 +144,28 @@ parseExpr (SCons p (SSymbol symP sym) sArgs) = case (sym, sArgs) of
   ("*", _)   -> binary Mul
   ("/", _)   -> binary Div
   ("%", _)   -> binary Rem
-  ("and", _) -> binary And
-  ("or", _)  -> binary Or
-  ("not", _) -> unary Not
+  ("and", _) -> binaryCond And
+  ("or", _)  -> binaryCond Or
+  ("not", _) -> unaryCond Not
   ("&", _)   -> binary BitAnd
   ("|", _)   -> binary BitOr
   ("~", _)   -> unary BitNot
   ("<<", _)  -> binary Shl
   (">>", _)  -> binary Shr
-  ("==", _)  -> binary Eq
-  ("!=", _)  -> binary Neq
-  ("<", _)   -> binary Lt
-  ("<=", _)  -> binary Le
-  (">", _)   -> binary Gt
-  (">=", _)  -> binary Ge
+  ("==", _)  -> binaryCond Eq
+  ("!=", _)  -> binaryCond Neq
+  ("<", _)   -> binaryCond Lt
+  ("<=", _)  -> binaryCond Le
+  (">", _)   -> binaryCond Gt
+  (">=", _)  -> binaryCond Ge
 
   (_, _) -> do
     args <- parseList parseExpr sArgs
     return $ App p (Symbol symP sym) <$> args
   where
+    unaryCond ctor = unary (\pos arg -> Cond pos (ctor arg))
+    binaryCond ctor = binary (\pos left right -> Cond pos (ctor left right))
+
     unary ctor = case sArgs of
       SCons _ sArg (SSymbol _ "nil") -> do
         arg <- parseExpr sArg

@@ -6,11 +6,30 @@ import Data.List (intercalate)
 import Diagnostics (P(Pos), Positioned(position))
 import Parse.Combinators (char)
 import Parse.PosParser (getPos, runPosParser)
-import Parse.SExpr (SExpr(..), parseSexpr)
+import Parse.SExpr (SExpr(..), parseSexpr, parseSexprs)
 import Test.Hspec (Spec, describe, it, shouldBe)
 
 spec :: Spec
 spec = do
+  describe "top-level sequences" $ do
+    it "reads several forms with their original positions" $
+      parseSexprs "; header\n\t1 x\n\"a\"; end" `shouldBe`
+        Right [SInt (Pos 2 9) 1, SSymbol (Pos 2 11) "x", SString (Pos 3 1) "a"]
+
+    it "reads adjacent top-level lists" $
+      parseSexprs "(f)(g)" `shouldBe` Right
+        [SCons (Pos 1 1) (SSymbol (Pos 1 2) "f") (SSymbol (Pos 1 3) "nil"),
+         SCons (Pos 1 4) (SSymbol (Pos 1 5) "g") (SSymbol (Pos 1 6) "nil")]
+
+    forM_ ["", " \t\r\n", "; only\n ; comments"] $ \source ->
+      it ("reads no forms from " ++ show source) $
+        parseSexprs source `shouldBe` Right []
+
+    forM_ [("1 )", Pos 1 3), ("(f) (", Pos 1 6), ("1 . 2", Pos 1 3),
+           ("1 12abc", Pos 1 5), ("1\n\"unfinished", Pos 2 12)] $ \(source, pos) ->
+      it ("rejects malformed trailing input " ++ show source) $
+        parseSexprs source `shouldBe` Left pos
+
   describe "tags" $ do
     it "can erase all positions from a parsed expression" $
       (fmap (const ()) <$> parseSexpr "(f (42 . \"text\"))") `shouldBe` Right

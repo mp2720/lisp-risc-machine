@@ -3,7 +3,7 @@ module AST.ParseSpec (spec) where
 import AST
 import Control.Monad (forM_)
 import Diagnostics (Diagn(..), P(Pos))
-import Parse.SExpr (SExpr(..), parseSexpr)
+import Parse.SExpr (SExpr(..), parseSexpr, parseSexprs)
 import State (State, runState)
 import Test.Hspec (Expectation, Spec, describe, it, shouldBe)
 
@@ -15,14 +15,20 @@ parseAST parser input = do
   let (ast, positions, _) = observeConversion (parser sexpr) (Ctx [])
   pure (ast, positions)
 
+parseSource :: String -> (Maybe Body, [P])
+parseSource source =
+  let (body, diagnostics) = parse source
+  in (body, map diagnosticPosition diagnostics)
+
+diagnosticPosition :: Diagn -> P
+diagnosticPosition (DErr pos _) = pos
+diagnosticPosition (DWarn pos _) = pos
+
 -- Observe the stored order directly: diagnostics are newest-first in Ctx.
 observeConversion :: State Ctx a -> Ctx -> (a, [P], Bool)
 observeConversion action initial =
   let (value, ctx@(Ctx diagnostics)) = runState action initial
   in (value, map diagnosticPosition diagnostics, hasErr ctx)
-  where
-    diagnosticPosition (DErr pos _) = pos
-    diagnosticPosition (DWarn pos _) = pos
 
 p :: Int -> P
 p = Pos 1
@@ -37,6 +43,59 @@ rejects parser cases = forM_ cases $ \(input, positions) ->
 
 spec :: Spec
 spec = do
+  describe "programs" $ do
+    it "accepts a single literal without a wrapper" $
+      parseSource "42" `shouldBe` (Just (Body [] (IntLit (p 1) 42)), [])
+
+    it "treats consecutive atoms as body expressions" $
+      parseSource "1 2" `shouldBe`
+        (Just (Body [Expr (p 1) (IntLit (p 1) 1)] (IntLit (p 3) 2)), [])
+
+    it "keeps parentheses as application syntax" $
+      parseSource "(f 42)" `shouldBe`
+        (Just (Body [] (App (p 1) (Symbol (p 2) "f") [IntLit (p 4) 42])), [])
+
+    it "reads definitions and a final expression with original file positions" $
+      parseSource "; header\r\n\t(define x 7)\r\n(+ x 1); done" `shouldBe`
+        (Just (Body [DefVar (Pos 2 9) "x" (IntLit (Pos 2 19) 7)]
+          (Add (Pos 3 1) (Symbol (Pos 3 4) "x") (IntLit (Pos 3 6) 1))), [])
+
+    it "parses function definitions before their calls" $
+      parseSource "(define (f x) x)\n(f 42)" `shouldBe`
+        (Just (Body [DefFun (p 1) "f" ["x"] (Body [] (Symbol (p 15) "x"))]
+          (App (Pos 2 1) (Symbol (Pos 2 2) "f") [IntLit (Pos 2 4) 42])), [])
+
+    it "accepts a list of S-expressions through the low-level program parser" $ do
+      let converted = do
+            forms <- parseSexprs "1\n2"
+            pure $ observeConversion (parseProgram forms) (Ctx [])
+      converted `shouldBe` Right
+        (Just (Body [Expr (p 1) (IntLit (p 1) 1)] (IntLit (Pos 2 1) 2)), [], False)
+
+    forM_ ["", " \t\r\n", "; only a comment"] $ \source ->
+      it ("requires a final expression in " ++ show source) $
+        parseSource source `shouldBe` (Nothing, [p 1])
+
+    forM_ [("(define x 1)", p 1), ("1\n(define (f) 2)", Pos 2 1)] $ \(source, pos) ->
+      it ("rejects a final definition in " ++ show source) $
+        parseSource source `shouldBe` (Nothing, [pos])
+
+    it "collects errors from later forms in discovery order" $
+      parseSource "(define)\n(if)\n42" `shouldBe` (Nothing, [p 1, Pos 2 1])
+
+    it "continues through an invalid initializer and final expression" $
+      parseSource "(define x (if))\n(setq)" `shouldBe` (Nothing, [p 11, Pos 2 1])
+
+    forM_ [("(f (if) 2)\n42", p 4), ("(define (f x 1) x)\n(f 2)", p 14),
+           ("(let ((bad) (x 1)) x)", p 7)] $ \(source, pos) ->
+      it ("suppresses partially recovered programs for " ++ show source) $
+        parseSource source `shouldBe` (Nothing, [pos])
+
+    forM_ [("42\n(", Pos 2 2), ("42\n)", Pos 2 1), ("1\n0x", Pos 2 3),
+           ("(if)\n(", Pos 2 2)] $ \(source, pos) ->
+      it ("reports malformed text in " ++ show source) $
+        parseSource source `shouldBe` (Nothing, [pos])
+
   describe "atoms and applications" $ do
     forM_ [("name", Symbol (p 1) "name"), ("nil", Symbol (p 1) "nil")
           , ("()", Symbol (p 1) "nil"), ("0x2a", IntLit (p 1) 42)
@@ -81,13 +140,14 @@ spec = do
         (Begin (p 1) (Body [Expr (p 8) (StrLit (p 8) "a")] (StrLit (p 12) "b")))
 
   describe "fixed-arity operators" $ do
-    let unaryOps = [("not", Not), ("~", BitNot)]
+    let unaryOps = [("not", \pos arg -> Cond pos (Not arg)), ("~", BitNot)]
         binaryOps =
           [("+", Add), ("-", Sub), ("*", Mul), ("/", Div), ("%", Rem)
-          , ("and", And), ("or", Or), ("&", BitAnd), ("|", BitOr)
-          , ("<<", Shl), (">>", Shr), ("==", Eq), ("!=", Neq)
-          , ("<", Lt), ("<=", Le), (">", Gt), (">=", Ge)
-          ]
+          , ("&", BitAnd), ("|", BitOr), ("<<", Shl), (">>", Shr)
+          ] ++
+          [(sym, \pos left right -> Cond pos (ctor left right))
+          | (sym, ctor) <- [("and", And), ("or", Or), ("==", Eq), ("!=", Neq)
+                          , ("<", Lt), ("<=", Le), (">", Gt), (">=", Ge)]]
     forM_ unaryOps $ \(sym, ctor) -> describe sym $ do
       let n = length sym
       it "parses exactly one operand with its position" $
@@ -128,11 +188,22 @@ spec = do
 
     it "preserves nested logical and comparison forms" $
       accepts parseExpr "(and (< x 3) (not y))"
-        (And (p 1) (Lt (p 6) (Symbol (p 9) "x") (IntLit (p 11) 3))
-          (Not (p 14) (Symbol (p 19) "y")))
+        (Cond (p 1) (And (Cond (p 6) (Lt (Symbol (p 9) "x") (IntLit (p 11) 3)))
+          (Cond (p 14) (Not (Symbol (p 19) "y")))))
     it "retains the conditional operand of short-circuit forms" $
       accepts parseExpr "(or 1 (setq x 2))"
-        (Or (p 1) (IntLit (p 5) 1) (Setq (p 7) "x" (IntLit (p 15) 2)))
+        (Cond (p 1) (Or (IntLit (p 5) 1) (Setq (p 7) "x" (IntLit (p 15) 2))))
+    it "allows arithmetic and calls as comparison operands" $
+      accepts parseExpr "(== (+ x 1) (f y))"
+        (Cond (p 1) (Eq (Add (p 5) (Symbol (p 8) "x") (IntLit (p 10) 1))
+          (App (p 13) (Symbol (p 14) "f") [Symbol (p 16) "y"])))
+    it "allows conditions as ordinary application arguments" $
+      accepts parseExpr "(f (not x))"
+        (App (p 1) (Symbol (p 2) "f") [Cond (p 4) (Not (Symbol (p 9) "x"))])
+    it "keeps computed comparison receivers as ordinary applications" $
+      accepts parseExpr "((begin <) x y)"
+        (App (p 1) (Begin (p 2) (Body [] (Symbol (p 9) "<")))
+          [Symbol (p 12) "x", Symbol (p 14) "y"])
     it "preserves nested arithmetic and shift positions across lines" $
       accepts parseExpr "(<< ; value\n  (+ 1 2)\n  3)"
         (Shl (p 1) (Add (Pos 2 3) (IntLit (Pos 2 6) 1) (IntLit (Pos 2 8) 2))
@@ -182,6 +253,10 @@ spec = do
     rejects parseExpr [("(quote)", [p 1]), ("(quote a b)", [p 1]), ("(quote . a)", [p 1])]
 
   describe "if" $ do
+    it "accepts a condition expression as its test" $
+      accepts parseExpr "(if (< x 3) 1 2)"
+        (If (p 1) (Cond (p 5) (Lt (Symbol (p 8) "x") (IntLit (p 10) 3)))
+          (IntLit (p 13) 1) (IntLit (p 15) 2))
     it "parses all three operands in order" $
       accepts parseExpr "(if c 1 2)"
         (If (p 1) (Symbol (p 5) "c") (IntLit (p 7) 1) (IntLit (p 9) 2))

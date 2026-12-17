@@ -1,9 +1,9 @@
-module Parse.SExpr (SExpr(..), parseSexpr) where
+module Parse.SExpr (SExpr(..), parseSexpr, parseSexprs) where
 
 import Control.Applicative((<|>), many, some)
 import Data.Char(toLower, chr, ord)
 import Data.List(elemIndex)
-import Parse.PosParser(runPosParser, getPos)
+import Parse.PosParser(PosParser, runPosParser, getPos)
 import Parse.Combinators(satisfy, char, mapTerm, notFollowedBy, eof)
 import Diagnostics(P, Positioned(..))
 
@@ -21,7 +21,15 @@ instance Positioned (SExpr P) where
   position (SCons p _ _) = p
 
 parseSexpr :: String -> Either P (SExpr P)
-parseSexpr s = runPosParser (ignored *> sexpr <* eof) s
+parseSexpr = parseWith id
+
+-- | Read all top-level forms, preserving their positions in the original text.
+-- Empty input is allowed here; the AST parser requires a final expression.
+parseSexprs :: String -> Either P [SExpr P]
+parseSexprs = parseWith many
+
+parseWith :: (PosParser (SExpr P) -> PosParser a) -> String -> Either P a
+parseWith forms = runPosParser (ignored *> forms sexpr <* eof)
   where
     lexeme p = p <* ignored
 
